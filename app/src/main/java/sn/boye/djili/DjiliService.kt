@@ -50,6 +50,7 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
         beepHandler = Handler(Looper.getMainLooper())
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         startInForeground()
+        unmute() // au cas où l'ancienne version a coupé le son
         tts = TextToSpeech(this, this)
         lastState = if (SpeechRecognizer.isRecognitionAvailable(this)) "Démarrage…"
             else "ERREUR : pas de reconnaissance vocale sur ce téléphone (installe ou mets à jour l'application Google)"
@@ -62,6 +63,12 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
+            tts?.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             val r = tts?.setLanguage(Locale.FRENCH) ?: TextToSpeech.LANG_NOT_SUPPORTED
             if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts?.language = Locale.getDefault()
         } else {
@@ -119,7 +126,6 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         }
-        muteBeep()
         try {
             recognizer?.startListening(intent)
         } catch (e: Exception) {
@@ -232,7 +238,11 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
     // Parle, puis recommence à écouter quand la phrase est finie
     private fun say(s: String) {
         try {
-            tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "djili")
+            unmute()
+            val p = Bundle()
+            p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f)
+            val r = tts?.speak(s, TextToSpeech.QUEUE_FLUSH, p, "djili")
+            if (r != TextToSpeech.SUCCESS) lastState = "Attention : la voix n'a pas pu parler"
         } catch (e: Exception) {}
         again(700L + s.length * 75L)
     }
