@@ -22,6 +22,15 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Modèle vocal français hors ligne (Vosk)
+        run: |
+          wget -q https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip
+          unzip -q vosk-model-small-fr-0.22.zip
+          mkdir -p app/src/main/assets
+          mv vosk-model-small-fr-0.22 app/src/main/assets/model-fr
+          uuidgen > app/src/main/assets/model-fr/uuid
+          ls app/src/main/assets/model-fr
+
       - name: Construire l'APK
         run: gradle assembleDebug --no-daemon
 

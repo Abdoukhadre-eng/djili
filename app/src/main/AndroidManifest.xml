@@ -40,6 +40,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ListenActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="sn.boye.djili.ecoute"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <service
             android:name=".DjiliService"
             android:exported="false"

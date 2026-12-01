@@ -1,7 +1,6 @@
 package sn.boye.djili
 
 import android.Manifest
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -261,7 +260,7 @@ object Commands {
 
         // Arrêter Djili
         if (first in STOP && (t.size == 1 || second in setOf("toi", "djili", "jili"))) {
-            (ctx as? Service)?.stopSelf()
+            ctx.stopService(Intent(ctx, DjiliService::class.java))
             return "Ba beneen yoon"
         }
 

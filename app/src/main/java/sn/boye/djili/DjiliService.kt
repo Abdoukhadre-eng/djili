@@ -7,40 +7,44 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import java.util.Locale
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
 
-// Service qui écoute tout le temps et attend le mot « Djili ».
+// Service qui écoute tout le temps, hors ligne, et attend le mot « Djili ».
+// Quand il l'entend, il ouvre l'écran d'écoute (ListenActivity).
 // Conçu et développé par Abdoukhadre Boye
-class DjiliService : Service(), TextToSpeech.OnInitListener {
+class DjiliService : Service() {
 
     companion object {
-        @Volatile
-        var isRunning = false
+        @Volatile var isRunning = false
         @Volatile var lastHeard = ""
         @Volatile var lastState = ""
-        @Volatile var cycles = 0
+        @Volatile var instance: DjiliService? = null
         private const val CHANNEL = "djili"
-        // Réponse quand on dit seulement « Djili »
+
+        // Réponse quand on dit « Djili »
         const val REPLY = "Magui lay deg bou bakh, Sopey Seydina Al Hassan Salam bi"
+
+        // Mots proches de « Djili » que le modèle français peut reconnaître
+        private val WAKE_WORDS = listOf(
+            "djili", "jili", "gili", "gilles", "gille", "gilet", "gilets", "jolie", "joli",
+            "julie", "dili", "jilly", "gigi", "jeli", "chili"
+        )
+        private val GRAMMAR = "[" + (WAKE_WORDS + "[unk]").joinToString(",") { "\"$it\"" } + "]"
     }
 
     private lateinit var handler: Handler
-    private lateinit var beepHandler: Handler
-    private lateinit var audio: AudioManager
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var running = false
-    private var armedUntil = 0L
+    private var model: Model? = null
+    private var speech: SpeechService? = null
+    private var lastWake = 0L
     private val history = mutableListOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -48,44 +52,29 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         handler = Handler(Looper.getMainLooper())
-        beepHandler = Handler(Looper.getMainLooper())
-        audio = getSystemService(AUDIO_SERVICE) as AudioManager
         startInForeground()
-        unmute() // au cas où l'ancienne version a coupé le son
-        tts = TextToSpeech(this, this)
-        lastState = if (SpeechRecognizer.isRecognitionAvailable(this)) "Démarrage…"
-            else "ERREUR : pas de reconnaissance vocale sur ce téléphone (installe ou mets à jour l'application Google)"
-        running = true
+        instance = this
         isRunning = true
-        again(600)
+        lastState = "Chargement de l'oreille de Djili…"
+        StorageService.unpack(this, "model-fr", "model",
+            { m: Model ->
+                model = m
+                startWake()
+            },
+            { e: java.io.IOException ->
+                lastState = "Erreur du modèle vocal : ${e.message}"
+            })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            tts?.setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            val r = tts?.setLanguage(Locale.FRENCH) ?: TextToSpeech.LANG_NOT_SUPPORTED
-            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts?.language = Locale.getDefault()
-        } else {
-            lastState = "Attention : la voix (synthèse vocale) ne marche pas"
-        }
-    }
-
     override fun onDestroy() {
-        running = false
         isRunning = false
+        instance = null
         handler.removeCallbacksAndMessages(null)
-        beepHandler.removeCallbacksAndMessages(null)
-        unmute()
-        try { recognizer?.destroy() } catch (e: Exception) {}
-        recognizer = null
-        try { tts?.shutdown() } catch (e: Exception) {}
+        stopWake()
+        try { model?.close() } catch (e: Exception) {}
+        model = null
         super.onDestroy()
     }
 
@@ -111,149 +100,76 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    // ---------- Écoute en boucle ----------
+    // ---------- Oreille hors ligne ----------
 
-    private fun listen() {
-        if (!running) return
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
-                it.setRecognitionListener(listener)
-            }
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-        }
+    private fun startWake() {
+        val m = model ?: return
+        if (speech != null || !isRunning) return
         try {
-            recognizer?.startListening(intent)
+            val rec = Recognizer(m, 16000.0f, GRAMMAR)
+            speech = SpeechService(rec, 16000.0f)
+            speech?.startListening(listener)
+            lastState = "J'attends « Djili »"
         } catch (e: Exception) {
-            resetRecognizer()
-            again(1500)
+            lastState = "Erreur micro : ${e.message}"
+            handler.postDelayed({ startWake() }, 3000)
         }
     }
 
-    // Coupe le petit « bip » du micro pendant un court instant
-    private fun muteBeep() {
-        try {
-            if (audio.isMusicActive) return
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-            beepHandler.removeCallbacksAndMessages(null)
-            beepHandler.postDelayed({ unmute() }, 700)
-        } catch (e: Exception) {}
+    private fun stopWake() {
+        try { speech?.stop() } catch (e: Exception) {}
+        try { speech?.shutdown() } catch (e: Exception) {}
+        speech = null
     }
 
-    private fun unmute() {
-        try { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (e: Exception) {}
-    }
-
-    private fun resetRecognizer() {
-        try { recognizer?.destroy() } catch (e: Exception) {}
-        recognizer = null
-    }
-
-    private fun again(delay: Long) {
-        if (!running) return
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ listen() }, delay)
-        // Si Google reste bloqué sans réponse, on relance
-        handler.postDelayed({
-            lastState = "Relance (bloqué)"
-            resetRecognizer()
-            again(500)
-        }, delay + 15000)
+    /** Appelé par l'écran d'écoute quand il a fini. */
+    fun resumeWake() {
+        handler.postDelayed({ startWake() }, 800)
     }
 
     private val listener = object : RecognitionListener {
-        override fun onResults(results: Bundle?) {
-            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-            val heard = list.firstOrNull() ?: "(rien)"
-            history.add(0, heard)
+        override fun onPartialResult(hypothesis: String?) { check(hypothesis, true) }
+        override fun onResult(hypothesis: String?) { check(hypothesis, false) }
+        override fun onFinalResult(hypothesis: String?) { check(hypothesis, false) }
+        override fun onError(exception: Exception?) {
+            lastState = "Erreur : ${exception?.message}"
+            stopWake()
+            handler.postDelayed({ startWake() }, 2000)
+        }
+        override fun onTimeout() {
+            stopWake()
+            handler.postDelayed({ startWake() }, 500)
+        }
+    }
+
+    private fun check(json: String?, partial: Boolean) {
+        if (json.isNullOrBlank()) return
+        val text = try {
+            val o = JSONObject(json)
+            if (partial) o.optString("partial") else o.optString("text")
+        } catch (e: Exception) { "" }
+        val words = text.split(" ").filter { it.isNotBlank() && it != "[unk]" }
+        if (words.isEmpty()) return
+
+        if (!partial) {
+            history.add(0, text)
             while (history.size > 5) history.removeAt(history.size - 1)
             lastHeard = history.joinToString("\n   ") { "« $it »" }
-            handle(list)
         }
 
-        override fun onError(error: Int) {
-            lastState = "Erreur " + errorName(error)
-            when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { stopSelf(); return }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> resetRecognizer()
-            }
-            val delay = when (error) {
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> 3000L
-                else -> 300L
-            }
-            again(delay)
-        }
-
-        override fun onReadyForSpeech(params: Bundle?) { cycles++; lastState = "J'écoute (tour $cycles)" }
-        override fun onBeginningOfSpeech() { lastState = "J'entends quelqu'un…" }
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
-        override fun onPartialResults(partialResults: Bundle?) {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-    }
-
-    private fun errorName(e: Int): String = when (e) {
-        SpeechRecognizer.ERROR_NO_MATCH -> "7 : rien compris"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "6 : silence"
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "$e : pas d'Internet"
-        SpeechRecognizer.ERROR_AUDIO -> "3 : micro bloqué"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "9 : micro non autorisé"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "8 : occupé"
-        SpeechRecognizer.ERROR_CLIENT -> "5 : client"
-        SpeechRecognizer.ERROR_SERVER -> "4 : serveur Google"
-        else -> "$e"
-    }
-
-    private fun handle(list: List<String>) {
-        var command: String? = null
-        for (s in list) {
-            val after = Commands.afterWake(s)
-            if (after != null) { command = after; break }
-        }
         val now = System.currentTimeMillis()
-
-        if (command == null) {
-            if (now < armedUntil && list.isNotEmpty()) {
-                armedUntil = 0
-                execute(list[0])
-            } else {
-                again(200)
+        if (words.any { it in WAKE_WORDS } && now - lastWake > 4000) {
+            lastWake = now
+            lastState = "« Djili » entendu !"
+            stopWake()
+            val i = Intent(this, ListenActivity::class.java)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(i)
+            } catch (e: Exception) {
+                lastState = "Impossible d'ouvrir l'écran (autorise « afficher par-dessus »)"
+                resumeWake()
             }
-            return
         }
-        if (command.isBlank()) {
-            armedUntil = now + 10000
-            say(REPLY)
-            return
-        }
-        armedUntil = 0
-        execute(command)
-    }
-
-    private fun execute(text: String) {
-        val reply = try {
-            Commands.run(this, text)
-        } catch (e: Exception) {
-            "Am na jafe-jafe"
-        }
-        say(reply)
-    }
-
-    // Parle, puis recommence à écouter quand la phrase est finie
-    private fun say(s: String) {
-        try {
-            unmute()
-            val p = Bundle()
-            p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f)
-            val r = tts?.speak(s, TextToSpeech.QUEUE_FLUSH, p, "djili")
-            if (r != TextToSpeech.SUCCESS) lastState = "Attention : la voix n'a pas pu parler"
-        } catch (e: Exception) {}
-        again(700L + s.length * 75L)
     }
 }
