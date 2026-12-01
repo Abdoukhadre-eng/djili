@@ -26,6 +26,9 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
     companion object {
         @Volatile
         var isRunning = false
+        @Volatile var lastHeard = ""
+        @Volatile var lastState = ""
+        @Volatile var cycles = 0
         private const val CHANNEL = "djili"
         // Réponse quand on dit seulement « Djili »
         const val REPLY = "Magui lay deg bou bakh, Sopey Seydina Al Hassan Salam bi"
@@ -48,6 +51,8 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         startInForeground()
         tts = TextToSpeech(this, this)
+        lastState = if (SpeechRecognizer.isRecognitionAvailable(this)) "Démarrage…"
+            else "ERREUR : pas de reconnaissance vocale sur ce téléphone (installe ou mets à jour l'application Google)"
         running = true
         isRunning = true
         handler.postDelayed({ listen() }, 600)
@@ -57,7 +62,10 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.FRENCH
+            val r = tts?.setLanguage(Locale.FRENCH) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts?.language = Locale.getDefault()
+        } else {
+            lastState = "Attention : la voix (synthèse vocale) ne marche pas"
         }
     }
 
@@ -148,10 +156,12 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
             val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+            lastHeard = list.firstOrNull() ?: "(rien)"
             handle(list)
         }
 
         override fun onError(error: Int) {
+            lastState = "Erreur " + errorName(error)
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { stopSelf(); return }
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> resetRecognizer()
@@ -163,13 +173,25 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
             again(delay)
         }
 
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onReadyForSpeech(params: Bundle?) { cycles++; lastState = "J'écoute (tour $cycles)" }
+        override fun onBeginningOfSpeech() { lastState = "J'entends quelqu'un…" }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun errorName(e: Int): String = when (e) {
+        SpeechRecognizer.ERROR_NO_MATCH -> "7 : rien compris"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "6 : silence"
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "$e : pas d'Internet"
+        SpeechRecognizer.ERROR_AUDIO -> "3 : micro bloqué"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "9 : micro non autorisé"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "8 : occupé"
+        SpeechRecognizer.ERROR_CLIENT -> "5 : client"
+        SpeechRecognizer.ERROR_SERVER -> "4 : serveur Google"
+        else -> "$e"
     }
 
     private fun handle(list: List<String>) {

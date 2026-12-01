@@ -22,6 +22,14 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var debug: TextView
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            debug.text = "Contrôle :\n• État : ${DjiliService.lastState.ifEmpty { "—" }}\n• Dernière phrase entendue : ${DjiliService.lastHeard.ifEmpty { "—" }}"
+            ui.postDelayed(this, 700)
+        }
+    }
 
     private val perms: Array<String>
         get() {
@@ -76,6 +84,7 @@ class MainActivity : Activity() {
         text("Djili", 40f, true, "#FF6B4A")
         text("Wax « Djili », te wax li nga bëgg.\nDis « Djili », puis ta commande.")
         status = text("", 15f, false, "#8FD3FF")
+        debug = text("", 15f, false, "#FFD166")
 
         text("Defal lii benn yoon rekk / À faire une seule fois :", 17f, true)
         button("1. Autorisations (micro, appels, contacts)") {
@@ -123,6 +132,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        ui.post(tick)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(tick)
+        super.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
