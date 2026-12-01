@@ -17,6 +17,10 @@ Quand tu dis seulement « Djili », il répond : « Maa ngi lay dégg bu baax, S
 - « Djili, quelle heure est-il »
 - « Djili, taxawal » (Djili s'arrête)
 
+## Télécharger
+
+Lien direct : https://github.com/Abdoukhadre-eng/djili/releases/download/djili/Djili.apk
+
 ## Fabriquer l'APK avec GitHub
 
 1. Sur github.com, crée un nouveau dépôt appelé `djili`.
