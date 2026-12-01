@@ -41,6 +41,7 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var running = false
     private var armedUntil = 0L
+    private val history = mutableListOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,7 +57,7 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
             else "ERREUR : pas de reconnaissance vocale sur ce téléphone (installe ou mets à jour l'application Google)"
         running = true
         isRunning = true
-        handler.postDelayed({ listen() }, 600)
+        again(600)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -157,12 +158,21 @@ class DjiliService : Service(), TextToSpeech.OnInitListener {
         if (!running) return
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ listen() }, delay)
+        // Si Google reste bloqué sans réponse, on relance
+        handler.postDelayed({
+            lastState = "Relance (bloqué)"
+            resetRecognizer()
+            again(500)
+        }, delay + 15000)
     }
 
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
             val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-            lastHeard = list.firstOrNull() ?: "(rien)"
+            val heard = list.firstOrNull() ?: "(rien)"
+            history.add(0, heard)
+            while (history.size > 5) history.removeAt(history.size - 1)
+            lastHeard = history.joinToString("\n   ") { "« $it »" }
             handle(list)
         }
 

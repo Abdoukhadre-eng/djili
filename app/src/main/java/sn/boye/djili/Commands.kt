@@ -57,10 +57,34 @@ object Commands {
     fun afterWake(raw: String): String? {
         val t = tokens(raw)
         for (i in t.indices) {
-            if (t[i].n in WAKE) return rawOf(t.drop(i + 1))
-            if (i + 1 < t.size && (t[i].n + t[i + 1].n) in WAKE) return rawOf(t.drop(i + 2))
+            if (isWake(t[i].n)) return rawOf(t.drop(i + 1))
+            if (i + 1 < t.size && isWake(t[i].n + t[i + 1].n)) return rawOf(t.drop(i + 2))
         }
         return null
+    }
+
+    // Simplifie la prononciation : dj→j, g(i/e)→j, y→i, ll→l, h muet…
+    private fun sound(w: String): String = w
+        .replace("dj", "j").replace("dz", "j").replace("gi", "ji").replace("ge", "je")
+        .replace("y", "i").replace("ll", "l").replace("h", "").replace("ee", "i")
+        .replace("e", "i").replace("s", "").replace("t", "").replace("x", "")
+
+    private fun isWake(w: String): Boolean {
+        if (w in WAKE) return true
+        if (w.length < 3 || w.length > 8) return false
+        val s = sound(w)
+        return s == "jili" || s == "jli" || (s.startsWith("j") && dist(s, "jili") <= 1) || dist(s, "jili") == 0
+    }
+
+    private fun dist(a: String, b: String): Int {
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            val c = if (a[i - 1] == b[j - 1]) 0 else 1
+            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c)
+        }
+        return d[a.length][b.length]
     }
 
     // ---------- Contacts ----------

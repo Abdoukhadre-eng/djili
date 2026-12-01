@@ -23,10 +23,11 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var debug: TextView
+    private var testTts: android.speech.tts.TextToSpeech? = null
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            debug.text = "Contrôle :\n• État : ${DjiliService.lastState.ifEmpty { "—" }}\n• Dernière phrase entendue : ${DjiliService.lastHeard.ifEmpty { "—" }}"
+            debug.text = "Contrôle :\n• État : ${DjiliService.lastState.ifEmpty { "—" }}\n• Dernières phrases entendues :\n   ${DjiliService.lastHeard.ifEmpty { "—" }}"
             ui.postDelayed(this, 700)
         }
     }
@@ -107,6 +108,21 @@ class MainActivity : Activity() {
 
         text(" ", 8f)
         button("Tàmbali Djili  (Démarrer)", "#FF6B4A") { startDjili() }
+        button("Tester la voix de Djili") {
+            val t = testTts
+            if (t == null) {
+                testTts = android.speech.tts.TextToSpeech(this) { st ->
+                    if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                        testTts?.language = java.util.Locale.FRENCH
+                        testTts?.speak(DjiliService.REPLY, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "test")
+                    } else {
+                        Toast.makeText(this, "La voix ne marche pas : installe « Services vocaux Google »", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else {
+                t.speak(DjiliService.REPLY, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "test")
+            }
+        }
         button("Taxawal Djili  (Arrêter)") {
             stopService(Intent(this, DjiliService::class.java))
             refresh()
