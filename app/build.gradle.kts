@@ -15,6 +15,15 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("djili.keystore")
+            storePassword = "djili2026"
+            keyAlias = "djili"
+            keyPassword = "djili2026"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
